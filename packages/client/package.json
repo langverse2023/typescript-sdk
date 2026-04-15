@@ -92,5 +92,6 @@
         "typescript-eslint": "catalog:devTools",
         "vitest": "catalog:devTools",
         "tsdown": "catalog:devTools"
-    }
+    },
+    "types": "./dist/index.d.mts"
 }
