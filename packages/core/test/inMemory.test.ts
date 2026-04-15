@@ -1,7 +1,15 @@
 import type { AuthInfo, JSONRPCMessage } from '../src/types/index.js';
 import { InMemoryTransport } from '../src/util/inMemory.js';
+import { InMemoryTransport as PublicInMemoryTransport } from '../src/exports/public/index.js';
 
 describe('InMemoryTransport', () => {
+    test('is exported from the public API surface', () => {
+        // Regression for #1834: InMemoryTransport must be reachable via the curated
+        // core/public barrel so that @modelcontextprotocol/server and
+        // @modelcontextprotocol/client re-export it for end users.
+        expect(PublicInMemoryTransport).toBe(InMemoryTransport);
+    });
+
     let clientTransport: InMemoryTransport;
     let serverTransport: InMemoryTransport;
 
