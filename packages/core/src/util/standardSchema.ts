@@ -6,6 +6,9 @@
 
 /* eslint-disable @typescript-eslint/no-namespace */
 
+import * as z from 'zod/v4';
+import { deprecate } from './deprecate.js';
+
 // Standard Schema interfaces — vendored from https://standardschema.dev (spec v1, Jan 2025)
 
 export interface StandardTypedV1<Input = unknown, Output = Input> {
@@ -134,6 +137,42 @@ export function isStandardSchema(schema: unknown): schema is StandardSchemaV1 {
 
 export function isStandardSchemaWithJSON(schema: unknown): schema is StandardSchemaWithJSON {
     return isStandardJSONSchema(schema) && isStandardSchema(schema);
+}
+
+/**
+ * Detects a "raw shape" — a plain object whose values are Zod (or other
+ * Standard Schema) field schemas, e.g. `{ name: z.string() }`. v1 accepted
+ * this shorthand directly; v2 expects `z.object({...})`. This guard powers
+ * the deprecated auto-wrap shim in {@linkcode normalizeRawShapeSchema}.
+ *
+ * @internal
+ */
+export function isZodRawShape(obj: unknown): obj is Record<string, StandardSchemaV1> {
+    if (typeof obj !== 'object' || obj === null) return false;
+    if (isStandardSchema(obj)) return false;
+    const values = Object.values(obj);
+    return values.length > 0 && values.every(v => isStandardSchema(v) || (typeof v === 'object' && v !== null && '_def' in v));
+}
+
+/**
+ * v1-compat shim: if a tool/prompt was registered with the v1 raw-shape
+ * shorthand `{ field: z.string() }`, wrap it in `z.object()` so the rest of
+ * the pipeline sees a {@linkcode StandardSchemaWithJSON}. Passes through
+ * already-wrapped schemas unchanged. Warns once per process.
+ *
+ * @internal
+ */
+export function normalizeRawShapeSchema(schema: unknown): StandardSchemaWithJSON | undefined {
+    if (schema === undefined) return undefined;
+    if (isZodRawShape(schema)) {
+        deprecate(
+            'raw-shape',
+            'Passing a raw shape like `{ field: z.string() }` as inputSchema/argsSchema is deprecated. ' +
+                'Wrap it in z.object({...}) (or your schema library equivalent). Auto-wrapping for now; this shim will be removed in v3.'
+        );
+        return z.object(schema as z.core.$ZodLooseShape) as StandardSchemaWithJSON;
+    }
+    return schema as StandardSchemaWithJSON;
 }
 
 // JSON Schema conversion
