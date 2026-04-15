@@ -1,4 +1,5 @@
 import type { OAuthErrorResponse } from '../shared/auth.js';
+import { deprecate } from '../util/deprecate.js';
 
 /**
  * OAuth error codes as defined by {@link https://datatracker.ietf.org/doc/html/rfc6749#section-5.2 | RFC 6749}
@@ -105,6 +106,14 @@ export class OAuthError extends Error {
     ) {
         super(message);
         this.name = 'OAuthError';
+    }
+
+    /**
+     * @deprecated Use {@linkcode OAuthError.code | .code}. Removed in v3.
+     */
+    get errorCode(): string {
+        deprecate('OAuthError.errorCode', 'OAuthError.errorCode is renamed to .code; update your code before v3.');
+        return this.code;
     }
 
     /**
