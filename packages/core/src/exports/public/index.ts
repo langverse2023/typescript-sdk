@@ -41,7 +41,9 @@ export { getDisplayName } from '../../shared/metadataUtils.js';
 // Role-agnostic Protocol class (concrete; Client/Server extend it). NOT mergeCapabilities.
 export type { McpSpec, ProtocolSpec, SpecNotifications, SpecRequests } from '../../shared/protocol.js';
 export { Protocol } from '../../shared/protocol.js';
+export type { ZodLikeRequestSchema } from '../../util/compatSchema.js';
 export { InMemoryTransport } from '../../util/inMemory.js';
+export type { AnySchema, SchemaOutput } from '../../util/schema.js';
 // Protocol types
 export type {
     BaseContext,

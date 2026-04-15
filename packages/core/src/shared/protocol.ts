@@ -44,6 +44,9 @@ import {
     ProtocolErrorCode,
     SUPPORTED_PROTOCOL_VERSIONS
 } from '../types/index.js';
+import type { ZodLikeRequestSchema } from '../util/compatSchema.js';
+import { extractMethodLiteral, isZodLikeSchema } from '../util/compatSchema.js';
+import { deprecate } from '../util/deprecate.js';
 import type { AnySchema, SchemaOutput } from '../util/schema.js';
 import { parseSchema } from '../util/schema.js';
 import type { StandardSchemaV1 } from '../util/standardSchema.js';
@@ -849,21 +852,46 @@ export class Protocol<S extends ProtocolSpec = ProtocolSpec, ContextT extends Ba
         resultSchema: R,
         options?: RequestOptions
     ): Promise<SchemaOutput<R>>;
+    /** @deprecated The result schema is resolved automatically from the method name. Removed in v3. */
+    request<M extends RequestMethod>(
+        request: { method: M; params?: Record<string, unknown> },
+        resultSchema: ZodLikeRequestSchema | AnySchema,
+        options?: RequestOptions
+    ): Promise<ResultTypeMap[M]>;
     request(
         requestOrMethod: { method: RequestMethod; params?: Record<string, unknown> } | string,
-        optionsOrParams?: RequestOptions | Record<string, unknown>,
-        resultSchema?: AnySchema,
+        optionsOrParams?: RequestOptions | Record<string, unknown> | AnySchema | ZodLikeRequestSchema,
+        resultSchema?: AnySchema | RequestOptions,
         options?: RequestOptions
     ): Promise<unknown> {
         if (typeof requestOrMethod === 'string') {
             return this._requestWithSchema(
                 { method: requestOrMethod, params: optionsOrParams as Record<string, unknown> | undefined } as Request,
-                resultSchema!,
+                resultSchema as AnySchema,
                 options
             );
         }
+        // v1-compat: request(reqObj, ResultSchema, opts?) — schema arg is ignored.
+        if (isZodLikeSchema(optionsOrParams) || (optionsOrParams && '~standard' in (optionsOrParams as object))) {
+            deprecate(
+                'request(req, schema)',
+                'Protocol.request(request, ResultSchema) is deprecated; the result schema is resolved automatically from the method name.'
+            );
+            const schema = getResultSchema(requestOrMethod.method);
+            return this._requestWithSchema(requestOrMethod as Request, schema, resultSchema as RequestOptions | undefined);
+        }
         const schema = getResultSchema(requestOrMethod.method);
         return this._requestWithSchema(requestOrMethod as Request, schema, optionsOrParams as RequestOptions | undefined);
+    }
+
+    /**
+     * Non-overloaded alias for {@linkcode notification} that always takes a
+     * `Notification` object. Exists so that test code can replace
+     * `client.notification` with a single-signature mock without TypeScript
+     * complaining about overload-intersection assignability.
+     */
+    sendNotification(notification: Notification, options?: NotificationOptions): Promise<void> {
+        return this.notification(notification, options);
     }
 
     /**
@@ -1134,11 +1162,30 @@ export class Protocol<S extends ProtocolSpec = ProtocolSpec, ContextT extends Ba
         paramsSchema: P,
         handler: (params: SchemaOutput<P>, ctx: ContextT) => Result | Promise<Result>
     ): void;
+    /** @deprecated Pass the method string instead of a Zod schema. Removed in v3. */
+    setRequestHandler<T extends ZodLikeRequestSchema>(
+        requestSchema: T,
+        handler: (request: ReturnType<T['parse']>, ctx: ContextT) => Result | Promise<Result>
+    ): void;
     setRequestHandler(
-        method: string,
+        method: string | ZodLikeRequestSchema,
         schemaOrHandler: AnySchema | ((request: Request, ctx: ContextT) => Result | Promise<Result>),
         maybeHandler?: (params: unknown, ctx: ContextT) => unknown
     ): void {
+        if (isZodLikeSchema(method)) {
+            deprecate(
+                'setRequestHandler(schema)',
+                "setRequestHandler(ZodSchema, handler) is deprecated. Pass the method string, e.g. setRequestHandler('tools/call', handler)."
+            );
+            const requestSchema = method;
+            const methodStr = extractMethodLiteral(requestSchema);
+            const handler = schemaOrHandler as (request: unknown, ctx: ContextT) => Result | Promise<Result>;
+            this.assertRequestHandlerCapability(methodStr);
+            this._requestHandlers.set(methodStr, (request, ctx) =>
+                Promise.resolve(handler(requestSchema.parse(request), ctx))
+            );
+            return;
+        }
         this.assertRequestHandlerCapability(method);
 
         if (maybeHandler === undefined) {
@@ -1202,11 +1249,27 @@ export class Protocol<S extends ProtocolSpec = ProtocolSpec, ContextT extends Ba
         paramsSchema: P,
         handler: (params: SchemaOutput<P>) => void | Promise<void>
     ): void;
+    /** @deprecated Pass the method string instead of a Zod schema. Removed in v3. */
+    setNotificationHandler<T extends ZodLikeRequestSchema>(
+        notificationSchema: T,
+        handler: (notification: ReturnType<T['parse']>) => void | Promise<void>
+    ): void;
     setNotificationHandler(
-        method: string,
+        method: string | ZodLikeRequestSchema,
         schemaOrHandler: AnySchema | ((notification: Notification) => void | Promise<void>),
         maybeHandler?: (params: unknown) => void | Promise<void>
     ): void {
+        if (isZodLikeSchema(method)) {
+            deprecate(
+                'setNotificationHandler(schema)',
+                "setNotificationHandler(ZodSchema, handler) is deprecated. Pass the method string, e.g. setNotificationHandler('notifications/initialized', handler)."
+            );
+            const notificationSchema = method;
+            const methodStr = extractMethodLiteral(notificationSchema);
+            const handler = schemaOrHandler as (notification: unknown) => void | Promise<void>;
+            this._notificationHandlers.set(methodStr, n => Promise.resolve(handler(notificationSchema.parse(n))));
+            return;
+        }
         if (maybeHandler === undefined) {
             const handler = schemaOrHandler as (notification: Notification) => void | Promise<void>;
             const schema = getNotificationSchema(method as NotificationMethod);

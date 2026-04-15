@@ -36,7 +36,8 @@ import type {
     ServerResult,
     TaskManagerOptions,
     ToolResultContent,
-    ToolUseContent
+    ToolUseContent,
+    ZodLikeRequestSchema
 } from '@modelcontextprotocol/core';
 import {
     assertClientRequestTaskCapability,
@@ -48,6 +49,7 @@ import {
     CreateTaskResultSchema,
     ElicitResultSchema,
     EmptyResultSchema,
+    isZodLikeSchema,
     extractTaskManagerOptions,
     LATEST_PROTOCOL_VERSION,
     ListRootsResultSchema,
@@ -236,11 +238,19 @@ export class Server extends Protocol<ProtocolSpec, ServerContext> {
         paramsSchema: P,
         handler: (params: SchemaOutput<P>, ctx: ServerContext) => Result | Promise<Result>
     ): void;
+    /** @deprecated Pass the method string instead of a Zod schema. Removed in v3. */
+    public override setRequestHandler<T extends ZodLikeRequestSchema>(
+        requestSchema: T,
+        handler: (request: ReturnType<T['parse']>, ctx: ServerContext) => Result | Promise<Result>
+    ): void;
     public override setRequestHandler(
-        method: string,
+        method: string | ZodLikeRequestSchema,
         schemaOrHandler: unknown,
         maybeHandler?: (params: unknown, ctx: ServerContext) => unknown
     ): void {
+        if (isZodLikeSchema(method)) {
+            return super.setRequestHandler(method, schemaOrHandler as never);
+        }
         if (maybeHandler !== undefined) {
             return super.setRequestHandler(
                 method,

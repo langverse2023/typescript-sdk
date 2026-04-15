@@ -3,6 +3,7 @@ import type {
     AnySchema,
     BaseContext,
     CallToolRequest,
+    CallToolResult,
     ClientCapabilities,
     ClientContext,
     ClientNotification,
@@ -38,7 +39,8 @@ import type {
     TaskManagerOptions,
     Tool,
     Transport,
-    UnsubscribeRequest
+    UnsubscribeRequest,
+    ZodLikeRequestSchema
 } from '@modelcontextprotocol/core';
 import {
     assertClientRequestTaskCapability,
@@ -49,12 +51,14 @@ import {
     CreateMessageResultSchema,
     CreateMessageResultWithToolsSchema,
     CreateTaskResultSchema,
+    deprecate,
     ElicitRequestSchema,
     ElicitResultSchema,
     EmptyResultSchema,
     extractTaskManagerOptions,
     GetPromptResultSchema,
     InitializeResultSchema,
+    isZodLikeSchema,
     LATEST_PROTOCOL_VERSION,
     ListChangedOptionsBaseSchema,
     ListPromptsResultSchema,
@@ -347,11 +351,19 @@ export class Client extends Protocol<ProtocolSpec, ClientContext> {
         paramsSchema: P,
         handler: (params: SchemaOutput<P>, ctx: ClientContext) => Result | Promise<Result>
     ): void;
+    /** @deprecated Pass the method string instead of a Zod schema. Removed in v3. */
+    public override setRequestHandler<T extends ZodLikeRequestSchema>(
+        requestSchema: T,
+        handler: (request: ReturnType<T['parse']>, ctx: ClientContext) => Result | Promise<Result>
+    ): void;
     public override setRequestHandler(
-        method: string,
+        method: string | ZodLikeRequestSchema,
         schemaOrHandler: unknown,
         maybeHandler?: (params: unknown, ctx: ClientContext) => unknown
     ): void {
+        if (isZodLikeSchema(method)) {
+            return super.setRequestHandler(method, schemaOrHandler as never);
+        }
         if (maybeHandler !== undefined) {
             return super.setRequestHandler(
                 method,
@@ -890,7 +902,24 @@ export class Client extends Protocol<ProtocolSpec, ClientContext> {
      * }
      * ```
      */
-    async callTool(params: CallToolRequest['params'], options?: RequestOptions) {
+    async callTool(params: CallToolRequest['params'], options?: RequestOptions): Promise<CallToolResult>;
+    /** @deprecated The result schema is resolved automatically. Removed in v3. */
+    async callTool(params: CallToolRequest['params'], resultSchema: unknown, options?: RequestOptions): Promise<CallToolResult>;
+    async callTool(
+        params: CallToolRequest['params'],
+        optionsOrSchema?: RequestOptions | unknown,
+        maybeOptions?: RequestOptions
+    ): Promise<CallToolResult> {
+        let options: RequestOptions | undefined;
+        if (optionsOrSchema && typeof optionsOrSchema === 'object' && 'parse' in optionsOrSchema) {
+            deprecate(
+                'callTool(params, schema)',
+                'Client.callTool(params, ResultSchema) is deprecated; the result schema is resolved automatically.'
+            );
+            options = maybeOptions;
+        } else {
+            options = optionsOrSchema as RequestOptions | undefined;
+        }
         // Guard: required-task tools need experimental API
         if (this.isToolTaskRequired(params.name)) {
             throw new ProtocolError(
