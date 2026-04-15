@@ -23,6 +23,10 @@ export type {
     ResourceMetadata,
     ToolCallback
 } from './server/mcp.js';
+// The `ResourceTemplate` helper class intentionally shadows the deprecated
+// `ResourceTemplate` type alias re-exported from core/public below. ES module
+// semantics resolve this correctly (named export wins over `export *`).
+// eslint-disable-next-line import/export
 export { McpServer, ResourceTemplate } from './server/mcp.js';
 export type { HostHeaderValidationResult } from './server/middleware/hostHeaderValidation.js';
 export { hostHeaderValidationResponse, localhostAllowedHostnames, validateHostHeader } from './server/middleware/hostHeaderValidation.js';
@@ -47,4 +51,5 @@ export { ExperimentalServerTasks } from './experimental/tasks/server.js';
 export { fromJsonSchema } from './fromJsonSchema.js';
 
 // re-export curated public API from core
+// eslint-disable-next-line import/export -- see ResourceTemplate note above
 export * from '@modelcontextprotocol/core/public';

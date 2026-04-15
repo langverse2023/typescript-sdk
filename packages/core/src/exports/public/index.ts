@@ -142,3 +142,32 @@ export type { CfWorkerSchemaDraft } from '../../validators/cfWorkerProvider.js';
 // fromJsonSchema is intentionally NOT exported here — the server and client packages
 // provide runtime-aware wrappers that default to the appropriate validator via _shims.
 export type { JsonSchemaType, JsonSchemaValidator, jsonSchemaValidator, JsonSchemaValidatorResult } from '../../validators/types.js';
+
+// ────────────────────────────────────────────────────────────────────────────
+// v1 backwards-compatibility type aliases (deprecated, removed in v3)
+// ────────────────────────────────────────────────────────────────────────────
+
+// Note: a `ResourceTemplate = ResourceTemplateType` alias is intentionally NOT
+// exported here — it conflicts with the server's `ResourceTemplate` class under
+// tsdown bundling. The alias lives only in the `/sdk` meta-package's `types.js`.
+
+/**
+ * @deprecated Use the standard {@linkcode Headers} web type. Removed in v3.
+ *
+ * v1's `IsomorphicHeaders` (`Record<string, string | string[] | undefined>`) is
+ * no longer used; v2 transports surface request headers via the standard
+ * `Headers` API on `ctx.http?.req`.
+ */
+export type IsomorphicHeaders = Headers;
+
+/**
+ * @deprecated Use the standard {@linkcode Request} web type. Removed in v3.
+ *
+ * v1's `RequestInfo` (`{ headers; url? }`) is no longer used; v2's
+ * {@linkcode ServerContext} exposes the originating HTTP request as a standard
+ * `Request` at `ctx.http?.req`.
+ */
+export type RequestInfo = Request;
+
+// `FetchLike` keeps its v1 name and is re-exported above from
+// '../../shared/transport.js' — no alias needed.
