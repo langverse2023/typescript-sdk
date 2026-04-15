@@ -382,6 +382,52 @@ Common method string replacements:
 | `ResourceListChangedNotificationSchema` | `'notifications/resources/list_changed'` |
 | `PromptListChangedNotificationSchema`   | `'notifications/prompts/list_changed'`   |
 
+### Custom (non-standard) protocol methods
+
+In v1, vendor-specific methods were registered the same way as spec methods (`setRequestHandler(zodSchemaWithMethodLiteral, handler)`), and `Protocol<SendRequestT, SendNotificationT, SendResultT>` widened the send-side type unions.
+
+In v2, `Protocol` is concrete and exported. Its `setRequestHandler`, `setNotificationHandler`, `request` and `notification` each have a string-method overload that accepts any method name with a caller-supplied params/result schema:
+
+**Before (v1):**
+
+```typescript
+import { Protocol } from '@modelcontextprotocol/sdk/shared/protocol.js';
+
+class App extends Protocol<AppRequest, AppNotification, AppResult> {
+    constructor() {
+        super();
+        this.setRequestHandler(SearchRequestSchema, req => ({ hits: [req.params.query] }));
+    }
+    search(query: string) {
+        return this.request({ method: 'acme/search', params: { query } }, SearchResultSchema);
+    }
+}
+```
+
+**After (v2):**
+
+```typescript
+import { Protocol, type ProtocolSpec } from '@modelcontextprotocol/client';
+
+type AppSpec = {
+    requests: { 'acme/search': { params: { query: string }; result: { hits: string[] } } };
+} satisfies ProtocolSpec;
+
+class App extends Protocol<AppSpec> {
+    constructor() {
+        super();
+        this.setRequestHandler('acme/search', SearchParams, params => ({ hits: [params.query] }));
+    }
+    search(query: string) {
+        return this.request('acme/search', { query }, SearchResult);
+    }
+}
+```
+
+The `ProtocolSpec` type argument is optional — omit it for ad-hoc method strings without autocomplete. For a single vendor method on a stock `Client` or `Server`, call the three-arg overload directly: `server.setRequestHandler('acme/search', SearchParams, handler)`.
+
+The five `assert*Capability` abstract methods are now no-op virtuals on `Protocol`, so subclasses no longer need to stub them.
+
 ### `Protocol.request()`, `ctx.mcpReq.send()`, and `Client.callTool()` no longer take a schema parameter
 
 The public `Protocol.request()`, `BaseContext.mcpReq.send()`, and `Client.callTool()` methods no longer accept a Zod result schema argument. The SDK now resolves the correct result schema internally based on the method name. This means you no longer need to import result schemas
