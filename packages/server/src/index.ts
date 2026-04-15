@@ -12,6 +12,10 @@ export type {
     AnyToolHandler,
     BaseToolCallback,
     CompleteResourceTemplateCallback,
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
+    LegacyPromptCallback,
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
+    LegacyToolCallback,
     ListResourcesCallback,
     PromptCallback,
     ReadResourceCallback,
@@ -21,7 +25,9 @@ export type {
     RegisteredResourceTemplate,
     RegisteredTool,
     ResourceMetadata,
-    ToolCallback
+    ToolCallback,
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
+    ZodRawShape
 } from './server/mcp.js';
 export { McpServer, ResourceTemplate } from './server/mcp.js';
 export type { HostHeaderValidationResult } from './server/middleware/hostHeaderValidation.js';
