@@ -1,5 +1,6 @@
 import { DefaultJsonSchemaValidator } from '@modelcontextprotocol/client/_shims';
 import type {
+    AnySchema,
     BaseContext,
     CallToolRequest,
     ClientCapabilities,
@@ -23,11 +24,15 @@ import type {
     MessageExtraInfo,
     NotificationMethod,
     ProtocolOptions,
+    ProtocolSpec,
     ReadResourceRequest,
+    Request,
     RequestMethod,
     RequestOptions,
     RequestTypeMap,
+    Result,
     ResultTypeMap,
+    SchemaOutput,
     ServerCapabilities,
     SubscribeRequest,
     TaskManagerOptions,
@@ -201,7 +206,7 @@ export type ClientOptions = ProtocolOptions & {
  * The client will automatically begin the initialization flow with the server when {@linkcode connect} is called.
  *
  */
-export class Client extends Protocol<ClientContext> {
+export class Client extends Protocol<ProtocolSpec, ClientContext> {
     private _serverCapabilities?: ServerCapabilities;
     private _serverVersion?: Implementation;
     private _negotiatedProtocolVersion?: string;
@@ -255,23 +260,23 @@ export class Client extends Protocol<ClientContext> {
      * Handlers are silently skipped if the server doesn't advertise the corresponding listChanged capability.
      * @internal
      */
-    private _setupListChangedHandlers(config: ListChangedHandlers): void {
+    private async _setupListChangedHandlers(config: ListChangedHandlers): Promise<void> {
         if (config.tools && this._serverCapabilities?.tools?.listChanged) {
-            this._setupListChangedHandler('tools', 'notifications/tools/list_changed', config.tools, async () => {
+            await this._setupListChangedHandler('tools', 'notifications/tools/list_changed', config.tools, async () => {
                 const result = await this.listTools();
                 return result.tools;
             });
         }
 
         if (config.prompts && this._serverCapabilities?.prompts?.listChanged) {
-            this._setupListChangedHandler('prompts', 'notifications/prompts/list_changed', config.prompts, async () => {
+            await this._setupListChangedHandler('prompts', 'notifications/prompts/list_changed', config.prompts, async () => {
                 const result = await this.listPrompts();
                 return result.prompts;
             });
         }
 
         if (config.resources && this._serverCapabilities?.resources?.listChanged) {
-            this._setupListChangedHandler('resources', 'notifications/resources/list_changed', config.resources, async () => {
+            await this._setupListChangedHandler('resources', 'notifications/resources/list_changed', config.resources, async () => {
                 const result = await this.listResources();
                 return result.resources;
             });
@@ -336,10 +341,28 @@ export class Client extends Protocol<ClientContext> {
     public override setRequestHandler<M extends RequestMethod>(
         method: M,
         handler: (request: RequestTypeMap[M], ctx: ClientContext) => ResultTypeMap[M] | Promise<ResultTypeMap[M]>
+    ): void;
+    public override setRequestHandler<P extends AnySchema>(
+        method: string,
+        paramsSchema: P,
+        handler: (params: SchemaOutput<P>, ctx: ClientContext) => Result | Promise<Result>
+    ): void;
+    public override setRequestHandler(
+        method: string,
+        schemaOrHandler: unknown,
+        maybeHandler?: (params: unknown, ctx: ClientContext) => unknown
     ): void {
+        if (maybeHandler !== undefined) {
+            return super.setRequestHandler(
+                method,
+                schemaOrHandler as AnySchema,
+                maybeHandler as (params: unknown, ctx: ClientContext) => Result | Promise<Result>
+            );
+        }
+        const handler = schemaOrHandler as (request: Request, ctx: ClientContext) => ClientResult | Promise<ClientResult>;
         if (method === 'elicitation/create') {
-            const wrappedHandler = async (request: RequestTypeMap[M], ctx: ClientContext): Promise<ClientResult> => {
-                const validatedRequest = parseSchema(ElicitRequestSchema, request);
+            const wrappedHandler = async (request: Request, ctx: ClientContext): Promise<ClientResult> => {
+                const validatedRequest = await parseSchema(ElicitRequestSchema, request);
                 if (!validatedRequest.success) {
                     // Type guard: if success is false, error is guaranteed to exist
                     const errorMessage =
@@ -363,7 +386,7 @@ export class Client extends Protocol<ClientContext> {
 
                 // When task creation is requested, validate and return CreateTaskResult
                 if (params.task) {
-                    const taskValidationResult = parseSchema(CreateTaskResultSchema, result);
+                    const taskValidationResult = await parseSchema(CreateTaskResultSchema, result);
                     if (!taskValidationResult.success) {
                         const errorMessage =
                             taskValidationResult.error instanceof Error
@@ -375,7 +398,7 @@ export class Client extends Protocol<ClientContext> {
                 }
 
                 // For non-task requests, validate against ElicitResultSchema
-                const validationResult = parseSchema(ElicitResultSchema, result);
+                const validationResult = await parseSchema(ElicitResultSchema, result);
                 if (!validationResult.success) {
                     // Type guard: if success is false, error is guaranteed to exist
                     const errorMessage =
@@ -404,12 +427,12 @@ export class Client extends Protocol<ClientContext> {
             };
 
             // Install the wrapped handler
-            return super.setRequestHandler(method, wrappedHandler);
+            return super.setRequestHandler(method as RequestMethod, wrappedHandler);
         }
 
         if (method === 'sampling/createMessage') {
-            const wrappedHandler = async (request: RequestTypeMap[M], ctx: ClientContext): Promise<ClientResult> => {
-                const validatedRequest = parseSchema(CreateMessageRequestSchema, request);
+            const wrappedHandler = async (request: Request, ctx: ClientContext): Promise<ClientResult> => {
+                const validatedRequest = await parseSchema(CreateMessageRequestSchema, request);
                 if (!validatedRequest.success) {
                     const errorMessage =
                         validatedRequest.error instanceof Error ? validatedRequest.error.message : String(validatedRequest.error);
@@ -422,7 +445,7 @@ export class Client extends Protocol<ClientContext> {
 
                 // When task creation is requested, validate and return CreateTaskResult
                 if (params.task) {
-                    const taskValidationResult = parseSchema(CreateTaskResultSchema, result);
+                    const taskValidationResult = await parseSchema(CreateTaskResultSchema, result);
                     if (!taskValidationResult.success) {
                         const errorMessage =
                             taskValidationResult.error instanceof Error
@@ -436,7 +459,7 @@ export class Client extends Protocol<ClientContext> {
                 // For non-task requests, validate against appropriate schema based on tools presence
                 const hasTools = params.tools || params.toolChoice;
                 const resultSchema = hasTools ? CreateMessageResultWithToolsSchema : CreateMessageResultSchema;
-                const validationResult = parseSchema(resultSchema, result);
+                const validationResult = await parseSchema(resultSchema, result);
                 if (!validationResult.success) {
                     const errorMessage =
                         validationResult.error instanceof Error ? validationResult.error.message : String(validationResult.error);
@@ -447,11 +470,11 @@ export class Client extends Protocol<ClientContext> {
             };
 
             // Install the wrapped handler
-            return super.setRequestHandler(method, wrappedHandler);
+            return super.setRequestHandler(method as RequestMethod, wrappedHandler);
         }
 
         // Other handlers use default behavior
-        return super.setRequestHandler(method, handler);
+        return super.setRequestHandler(method as RequestMethod, handler);
     }
 
     protected assertCapability(capability: keyof ServerCapabilities, method: string): void {
@@ -538,7 +561,7 @@ export class Client extends Protocol<ClientContext> {
 
             // Set up list changed handlers now that we know server capabilities
             if (this._pendingListChangedConfig) {
-                this._setupListChangedHandlers(this._pendingListChangedConfig);
+                await this._setupListChangedHandlers(this._pendingListChangedConfig);
                 this._pendingListChangedConfig = undefined;
             }
         } catch (error) {
@@ -578,7 +601,7 @@ export class Client extends Protocol<ClientContext> {
         return this._instructions;
     }
 
-    protected assertCapabilityForMethod(method: RequestMethod): void {
+    protected override assertCapabilityForMethod(method: RequestMethod): void {
         switch (method as ClientRequest['method']) {
             case 'logging/setLevel': {
                 if (!this._serverCapabilities?.logging) {
@@ -641,7 +664,7 @@ export class Client extends Protocol<ClientContext> {
         }
     }
 
-    protected assertNotificationCapability(method: NotificationMethod): void {
+    protected override assertNotificationCapability(method: NotificationMethod): void {
         switch (method as ClientNotification['method']) {
             case 'notifications/roots/list_changed': {
                 if (!this._capabilities.roots?.listChanged) {
@@ -670,7 +693,7 @@ export class Client extends Protocol<ClientContext> {
         }
     }
 
-    protected assertRequestHandlerCapability(method: string): void {
+    protected override assertRequestHandlerCapability(method: string): void {
         switch (method) {
             case 'sampling/createMessage': {
                 if (!this._capabilities.sampling) {
@@ -709,11 +732,11 @@ export class Client extends Protocol<ClientContext> {
         }
     }
 
-    protected assertTaskCapability(method: string): void {
+    protected override assertTaskCapability(method: string): void {
         assertToolsCallTaskCapability(this._serverCapabilities?.tasks?.requests, method, 'Server');
     }
 
-    protected assertTaskHandlerCapability(method: string): void {
+    protected override assertTaskHandlerCapability(method: string): void {
         assertClientRequestTaskCapability(this._capabilities?.tasks?.requests, method, 'Client');
     }
 
@@ -1005,14 +1028,14 @@ export class Client extends Protocol<ClientContext> {
      * Set up a single list changed handler.
      * @internal
      */
-    private _setupListChangedHandler<T>(
+    private async _setupListChangedHandler<T>(
         listType: string,
         notificationMethod: NotificationMethod,
         options: ListChangedOptions<T>,
         fetcher: () => Promise<T[]>
-    ): void {
-        // Validate options using Zod schema (validates autoRefresh and debounceMs)
-        const parseResult = parseSchema(ListChangedOptionsBaseSchema, options);
+    ): Promise<void> {
+        // Validate options (autoRefresh and debounceMs)
+        const parseResult = await parseSchema(ListChangedOptionsBaseSchema, options);
         if (!parseResult.success) {
             throw new Error(`Invalid ${listType} listChanged options: ${parseResult.error.message}`);
         }

@@ -29,18 +29,18 @@ class MockTransport implements Transport {
 }
 
 describe('Protocol transport handling bug', () => {
-    let protocol: Protocol<BaseContext>;
+    let protocol: Protocol;
     let transportA: MockTransport;
     let transportB: MockTransport;
 
     beforeEach(() => {
-        protocol = new (class extends Protocol<BaseContext> {
-            protected assertCapabilityForMethod(): void {}
-            protected assertNotificationCapability(): void {}
-            protected assertRequestHandlerCapability(): void {}
-            protected assertTaskCapability(): void {}
-            protected assertTaskHandlerCapability(): void {}
-            protected buildContext(ctx: BaseContext): BaseContext {
+        protocol = new (class extends Protocol {
+            protected override assertCapabilityForMethod(): void {}
+            protected override assertNotificationCapability(): void {}
+            protected override assertRequestHandlerCapability(): void {}
+            protected override assertTaskCapability(): void {}
+            protected override assertTaskHandlerCapability(): void {}
+            protected override buildContext(ctx: BaseContext): BaseContext {
                 return ctx;
             }
         })();

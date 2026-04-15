@@ -46,6 +46,7 @@ import {
 } from '../types/index.js';
 import type { AnySchema, SchemaOutput } from '../util/schema.js';
 import { parseSchema } from '../util/schema.js';
+import type { StandardSchemaV1 } from '../util/standardSchema.js';
 import type { TaskContext, TaskManagerHost, TaskManagerOptions, TaskRequestOptions } from './taskManager.js';
 import { NullTaskManager, TaskManager } from './taskManager.js';
 import type { Transport, TransportSendOptions } from './transport.js';
@@ -292,10 +293,54 @@ type TimeoutInfo = {
 };
 
 /**
+ * Declares the request and notification vocabulary a {@linkcode Protocol} instance speaks.
+ *
+ * Supplying a concrete `ProtocolSpec` to `Protocol<S>` gives method-name autocomplete and
+ * params/result correlation on the typed overloads of `setRequestHandler`, `request`,
+ * `setNotificationHandler` and `notification`. The default leaves all four string-keyed and
+ * untyped.
+ */
+export type ProtocolSpec = {
+    requests?: Record<string, { params?: unknown; result: unknown }>;
+    notifications?: Record<string, { params?: unknown }>;
+};
+
+/**
+ * The {@linkcode ProtocolSpec} that describes the standard MCP method vocabulary, derived from
+ * {@linkcode RequestTypeMap}, {@linkcode ResultTypeMap} and {@linkcode NotificationTypeMap}.
+ *
+ * `Client` and `Server` extend `Protocol<ProtocolSpec, ...>` (default `S`), so the typed-`S` overloads do not
+ * fire on them — spec methods use the 2-arg form, custom methods use the 3-arg string form.
+ */
+export type McpSpec = {
+    requests: { [M in RequestMethod]: { params: RequestTypeMap[M]['params']; result: ResultTypeMap[M] } };
+    notifications: { [M in NotificationMethod]: { params: NotificationTypeMap[M]['params'] } };
+};
+
+type _Requests<S extends ProtocolSpec> = NonNullable<S['requests']>;
+type _Notifications<S extends ProtocolSpec> = NonNullable<S['notifications']>;
+
+/**
+ * Method-name keys from a {@linkcode ProtocolSpec}'s `requests` map, or `never` for the
+ * unconstrained default `ProtocolSpec`. Making the keys `never` for the default disables the
+ * spec-typed overloads on {@linkcode Protocol.setRequestHandler}/{@linkcode Protocol.request}
+ * until the caller supplies a concrete `S`.
+ */
+export type SpecRequests<S extends ProtocolSpec> = string extends keyof _Requests<S> ? never : keyof _Requests<S> & string;
+
+/** See {@linkcode SpecRequests}. */
+export type SpecNotifications<S extends ProtocolSpec> = string extends keyof _Notifications<S> ? never : keyof _Notifications<S> & string;
+
+/**
  * Implements MCP protocol framing on top of a pluggable transport, including
  * features like request/response linking, notifications, and progress.
+ *
+ * `Protocol` is concrete and role-agnostic: `new Protocol()` yields a JSON-RPC peer with no
+ * MCP capability or direction enforcement. `Client` and `Server` extend it with role-specific
+ * capability checks. Subclasses (such as MCP-dialect protocols like MCP Apps) can supply a
+ * {@linkcode ProtocolSpec} type argument to get method-name autocomplete on their own vocabulary.
  */
-export abstract class Protocol<ContextT extends BaseContext> {
+export class Protocol<S extends ProtocolSpec = ProtocolSpec, ContextT extends BaseContext = BaseContext> {
     private _transport?: Transport;
     private _requestMessageId = 0;
     private _requestHandlers: Map<string, (request: JSONRPCRequest, ctx: ContextT) => Promise<Result>> = new Map();
@@ -390,10 +435,17 @@ export abstract class Protocol<ContextT extends BaseContext> {
     }
 
     /**
-     * Builds the context object for request handlers. Subclasses must override
-     * to return the appropriate context type (e.g., ServerContext adds HTTP request info).
+     * Builds the context object for request handlers.
+     *
+     * The base implementation returns the {@linkcode BaseContext} unchanged. Subclasses override to
+     * enrich it (e.g. `Server` adds `http` and `mcpReq.log` to produce `ServerContext`).
+     *
+     * **Note:** if you supply a `ContextT` other than `BaseContext`, you must override this method
+     * to construct it. The default cast is only sound for `ContextT = BaseContext`.
      */
-    protected abstract buildContext(ctx: BaseContext, transportInfo?: MessageExtraInfo): ContextT;
+    protected buildContext(ctx: BaseContext, _transportInfo?: MessageExtraInfo): ContextT {
+        return ctx as ContextT;
+    }
 
     private async _oncancel(notification: CancelledNotification): Promise<void> {
         if (!notification.params.requestId) {
@@ -736,54 +788,82 @@ export abstract class Protocol<ContextT extends BaseContext> {
     }
 
     /**
-     * A method to check if a capability is supported by the remote side, for the given method to be called.
-     *
-     * This should be implemented by subclasses.
+     * Checks that the remote side supports the capability required for the given outbound request
+     * method. The base implementation is a no-op (role-agnostic peers do not enforce capabilities).
+     * `Client` and `Server` override this to enforce MCP capability negotiation.
      */
-    protected abstract assertCapabilityForMethod(method: RequestMethod): void;
+    protected assertCapabilityForMethod(_method: string): void {}
 
     /**
-     * A method to check if a notification is supported by the local side, for the given method to be sent.
-     *
-     * This should be implemented by subclasses.
+     * Checks that this side may send the given notification method. The base implementation is a
+     * no-op; `Client` and `Server` override to enforce MCP capability negotiation.
      */
-    protected abstract assertNotificationCapability(method: NotificationMethod): void;
+    protected assertNotificationCapability(_method: string): void {}
 
     /**
-     * A method to check if a request handler is supported by the local side, for the given method to be handled.
-     *
-     * This should be implemented by subclasses.
+     * Checks that this side may register a handler for the given request method. The base
+     * implementation is a no-op; `Client` and `Server` override to enforce MCP capability
+     * negotiation.
      */
-    protected abstract assertRequestHandlerCapability(method: string): void;
+    protected assertRequestHandlerCapability(_method: string): void {}
 
     /**
-     * A method to check if the remote side supports task creation for the given method.
-     *
-     * Called when sending a task-augmented outbound request (only when enforceStrictCapabilities is true).
-     * This should be implemented by subclasses.
+     * Checks that the remote side supports task creation for the given method. Called when sending
+     * a task-augmented outbound request under `enforceStrictCapabilities`. The base implementation
+     * is a no-op.
      */
-    protected abstract assertTaskCapability(method: string): void;
+    protected assertTaskCapability(_method: string): void {}
 
     /**
-     * A method to check if this side supports handling task creation for the given method.
-     *
-     * Called when receiving a task-augmented inbound request.
-     * This should be implemented by subclasses.
+     * Checks that this side supports handling task creation for the given method. Called when
+     * receiving a task-augmented inbound request. The base implementation is a no-op.
      */
-    protected abstract assertTaskHandlerCapability(method: string): void;
+    protected assertTaskHandlerCapability(_method: string): void {}
 
     /**
-     * Sends a request and waits for a response, resolving the result schema
-     * automatically from the method name.
+     * Sends a request and waits for a response.
      *
-     * Do not use this method to emit notifications! Use {@linkcode Protocol.notification | notification()} instead.
+     * Two call forms:
+     * - **Spec method, object form** — `request({ method: 'tools/call', params }, options?)`. The
+     *   result schema is resolved automatically from the method name.
+     * - **String form** — `request('ui/open-link', params, resultSchema, options?)`. Accepts any
+     *   method string and validates the result against the supplied schema. When `method` is listed
+     *   in this instance's {@linkcode ProtocolSpec}, params and result are typed accordingly.
+     *
+     * Do not use this method to emit notifications! Use
+     * {@linkcode Protocol.notification | notification()} instead.
      */
+    request<K extends SpecRequests<S>, R extends StandardSchemaV1<_Requests<S>[K]['result']>>(
+        method: K,
+        params: _Requests<S>[K]['params'],
+        resultSchema: R,
+        options?: RequestOptions
+    ): Promise<SchemaOutput<R>>;
     request<M extends RequestMethod>(
         request: { method: M; params?: Record<string, unknown> },
         options?: RequestOptions
-    ): Promise<ResultTypeMap[M]> {
-        const resultSchema = getResultSchema(request.method);
-        return this._requestWithSchema(request as Request, resultSchema, options) as Promise<ResultTypeMap[M]>;
+    ): Promise<ResultTypeMap[M]>;
+    request<R extends AnySchema>(
+        method: string,
+        params: Record<string, unknown> | undefined,
+        resultSchema: R,
+        options?: RequestOptions
+    ): Promise<SchemaOutput<R>>;
+    request(
+        requestOrMethod: { method: RequestMethod; params?: Record<string, unknown> } | string,
+        optionsOrParams?: RequestOptions | Record<string, unknown>,
+        resultSchema?: AnySchema,
+        options?: RequestOptions
+    ): Promise<unknown> {
+        if (typeof requestOrMethod === 'string') {
+            return this._requestWithSchema(
+                { method: requestOrMethod, params: optionsOrParams as Record<string, unknown> | undefined } as Request,
+                resultSchema!,
+                options
+            );
+        }
+        const schema = getResultSchema(requestOrMethod.method);
+        return this._requestWithSchema(requestOrMethod as Request, schema, optionsOrParams as RequestOptions | undefined);
     }
 
     /**
@@ -809,7 +889,7 @@ export abstract class Protocol<ContextT extends BaseContext> {
             };
 
             if (!this._transport) {
-                earlyReject(new Error('Not connected'));
+                earlyReject(new SdkError(SdkErrorCode.NotConnected, 'Not connected'));
                 return;
             }
 
@@ -865,7 +945,7 @@ export abstract class Protocol<ContextT extends BaseContext> {
                 reject(error);
             };
 
-            this._responseHandlers.set(messageId, response => {
+            this._responseHandlers.set(messageId, async response => {
                 if (options?.signal?.aborted) {
                     return;
                 }
@@ -875,7 +955,7 @@ export abstract class Protocol<ContextT extends BaseContext> {
                 }
 
                 try {
-                    const parseResult = parseSchema(resultSchema, response.result);
+                    const parseResult = await parseSchema(resultSchema, response.result);
                     if (parseResult.success) {
                         resolve(parseResult.data as SchemaOutput<T>);
                     } else {
@@ -944,8 +1024,33 @@ export abstract class Protocol<ContextT extends BaseContext> {
 
     /**
      * Emits a notification, which is a one-way message that does not expect a response.
+     *
+     * Two call forms: `notification({ method, params }, options?)` (spec methods, capability check
+     * applies) and `notification(method, params?, options?)` (any method string; when `method` is
+     * listed in this instance's {@linkcode ProtocolSpec}, params is typed accordingly).
      */
-    async notification(notification: Notification, options?: NotificationOptions): Promise<void> {
+    notification<K extends SpecNotifications<S>>(
+        method: K,
+        params: _Notifications<S>[K]['params'],
+        options?: NotificationOptions
+    ): Promise<void>;
+    notification(notification: Notification, options?: NotificationOptions): Promise<void>;
+    notification(method: string, params?: Record<string, unknown>, options?: NotificationOptions): Promise<void>;
+    notification(
+        notificationOrMethod: Notification | string,
+        optionsOrParams?: NotificationOptions | Record<string, unknown>,
+        maybeOptions?: NotificationOptions
+    ): Promise<void> {
+        if (typeof notificationOrMethod === 'string') {
+            return this._sendNotification(
+                { method: notificationOrMethod, params: optionsOrParams as Record<string, unknown> | undefined },
+                maybeOptions
+            );
+        }
+        return this._sendNotification(notificationOrMethod, optionsOrParams as NotificationOptions | undefined);
+    }
+
+    private async _sendNotification(notification: Notification, options?: NotificationOptions): Promise<void> {
         if (!this._transport) {
             throw new SdkError(SdkErrorCode.NotConnected, 'Not connected');
         }
@@ -1001,60 +1106,133 @@ export abstract class Protocol<ContextT extends BaseContext> {
     }
 
     /**
-     * Registers a handler to invoke when this protocol object receives a request with the given method.
+     * Registers a handler to invoke when this protocol object receives a request with the given
+     * method. Replaces any previous handler for the same method.
      *
-     * Note that this will replace any previous request handler for the same method.
+     * Three call forms:
+     * - **Spec method, two args** — `setRequestHandler('tools/call', (request, ctx) => …)`.
+     *   The full `RequestTypeMap[M]` request object is validated by the SDK and passed to the
+     *   handler. This is the form `Client`/`Server` use and override.
+     * - **Three args, typed via `S`** — `setRequestHandler('ui/open-link', ParamsSchema, (params, ctx) => …)`.
+     *   For methods listed in this instance's {@linkcode ProtocolSpec}, `params` and the result
+     *   are typed accordingly. The supplied schema validates incoming `params`.
+     * - **Three args, untyped fallback** — same shape, any method string, `params` typed by
+     *   `paramsSchema`. Absent or undefined `params` are normalized to `{}` (after stripping
+     *   `_meta`) before validation, so for no-params methods use `z.object({})`.
      */
+    setRequestHandler<K extends SpecRequests<S>, P extends StandardSchemaV1<_Requests<S>[K]['params']>>(
+        method: K,
+        paramsSchema: P,
+        handler: (params: SchemaOutput<P>, ctx: ContextT) => _Requests<S>[K]['result'] | Promise<_Requests<S>[K]['result']>
+    ): void;
     setRequestHandler<M extends RequestMethod>(
         method: M,
         handler: (request: RequestTypeMap[M], ctx: ContextT) => Result | Promise<Result>
+    ): void;
+    setRequestHandler<P extends AnySchema>(
+        method: string,
+        paramsSchema: P,
+        handler: (params: SchemaOutput<P>, ctx: ContextT) => Result | Promise<Result>
+    ): void;
+    setRequestHandler(
+        method: string,
+        schemaOrHandler: AnySchema | ((request: Request, ctx: ContextT) => Result | Promise<Result>),
+        maybeHandler?: (params: unknown, ctx: ContextT) => unknown
     ): void {
         this.assertRequestHandlerCapability(method);
-        const schema = getRequestSchema(method);
 
-        this._requestHandlers.set(method, (request, ctx) => {
-            const parsed = schema.parse(request) as RequestTypeMap[M];
-            return Promise.resolve(handler(parsed, ctx));
+        if (maybeHandler === undefined) {
+            const handler = schemaOrHandler as (request: Request, ctx: ContextT) => Result | Promise<Result>;
+            const schema = getRequestSchema(method as RequestMethod);
+            this._requestHandlers.set(method, (request, ctx) => {
+                const parsed = schema.parse(request) as Request;
+                return Promise.resolve(handler(parsed, ctx));
+            });
+            return;
+        }
+
+        const paramsSchema = schemaOrHandler as AnySchema;
+        this._requestHandlers.set(method, async (request, ctx) => {
+            const { _meta, ...userParams } = (request.params ?? {}) as Record<string, unknown>;
+            void _meta;
+            const parsed = await parseSchema(paramsSchema, userParams);
+            if (!parsed.success) {
+                throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Invalid params for ${method}: ${parsed.error.message}`);
+            }
+            return maybeHandler(parsed.data, ctx) as Result | Promise<Result>;
         });
     }
 
     /**
      * Removes the request handler for the given method.
      */
-    removeRequestHandler(method: RequestMethod): void {
+    removeRequestHandler(method: string): void {
         this._requestHandlers.delete(method);
     }
 
     /**
      * Asserts that a request handler has not already been set for the given method, in preparation for a new one being automatically installed.
      */
-    assertCanSetRequestHandler(method: RequestMethod): void {
+    assertCanSetRequestHandler(method: string): void {
         if (this._requestHandlers.has(method)) {
             throw new Error(`A request handler for ${method} already exists, which would be overridden`);
         }
     }
 
     /**
-     * Registers a handler to invoke when this protocol object receives a notification with the given method.
+     * Registers a handler to invoke when this protocol object receives a notification with the
+     * given method. Replaces any previous handler for the same method.
      *
-     * Note that this will replace any previous notification handler for the same method.
+     * Mirrors {@linkcode setRequestHandler}: a two-arg spec-method form (handler receives the full
+     * notification object) and a three-arg form with a `paramsSchema` (handler receives validated
+     * `params`). The three-arg form accepts any method string; when `method` is listed in this
+     * instance's {@linkcode ProtocolSpec} the params type is inferred from `S`.
      */
+    setNotificationHandler<K extends SpecNotifications<S>, P extends StandardSchemaV1<_Notifications<S>[K]['params']>>(
+        method: K,
+        paramsSchema: P,
+        handler: (params: SchemaOutput<P>) => void | Promise<void>
+    ): void;
     setNotificationHandler<M extends NotificationMethod>(
         method: M,
         handler: (notification: NotificationTypeMap[M]) => void | Promise<void>
+    ): void;
+    setNotificationHandler<P extends AnySchema>(
+        method: string,
+        paramsSchema: P,
+        handler: (params: SchemaOutput<P>) => void | Promise<void>
+    ): void;
+    setNotificationHandler(
+        method: string,
+        schemaOrHandler: AnySchema | ((notification: Notification) => void | Promise<void>),
+        maybeHandler?: (params: unknown) => void | Promise<void>
     ): void {
-        const schema = getNotificationSchema(method);
+        if (maybeHandler === undefined) {
+            const handler = schemaOrHandler as (notification: Notification) => void | Promise<void>;
+            const schema = getNotificationSchema(method as NotificationMethod);
+            this._notificationHandlers.set(method, notification => {
+                const parsed = schema.parse(notification);
+                return Promise.resolve(handler(parsed));
+            });
+            return;
+        }
 
-        this._notificationHandlers.set(method, notification => {
-            const parsed = schema.parse(notification);
-            return Promise.resolve(handler(parsed));
+        const paramsSchema = schemaOrHandler as AnySchema;
+        this._notificationHandlers.set(method, async notification => {
+            const { _meta, ...userParams } = (notification.params ?? {}) as Record<string, unknown>;
+            void _meta;
+            const parsed = await parseSchema(paramsSchema, userParams);
+            if (!parsed.success) {
+                throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Invalid params for ${method}: ${parsed.error.message}`);
+            }
+            return maybeHandler(parsed.data);
         });
     }
 
     /**
      * Removes the notification handler for the given method.
      */
-    removeNotificationHandler(method: NotificationMethod): void {
+    removeNotificationHandler(method: string): void {
         this._notificationHandlers.delete(method);
     }
 }

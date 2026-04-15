@@ -38,13 +38,13 @@ import { ProtocolError, ProtocolErrorCode, RELATED_TASK_META_KEY } from '../../s
 import { SdkError, SdkErrorCode } from '../../src/errors/sdkErrors.js';
 
 // Test Protocol subclass for testing
-class TestProtocolImpl extends Protocol<BaseContext> {
-    protected assertCapabilityForMethod(): void {}
-    protected assertNotificationCapability(): void {}
-    protected assertRequestHandlerCapability(): void {}
-    protected assertTaskCapability(): void {}
-    protected assertTaskHandlerCapability(): void {}
-    protected buildContext(ctx: BaseContext): BaseContext {
+class TestProtocolImpl extends Protocol {
+    protected override assertCapabilityForMethod(): void {}
+    protected override assertNotificationCapability(): void {}
+    protected override assertRequestHandlerCapability(): void {}
+    protected override assertTaskCapability(): void {}
+    protected override assertTaskHandlerCapability(): void {}
+    protected override buildContext(ctx: BaseContext): BaseContext {
         return ctx;
     }
 }
@@ -174,14 +174,14 @@ function assertQueuedRequest(o?: QueuedMessage): asserts o is QueuedRequest {
  * use custom method names not present in RequestMethod.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function testRequest(proto: Protocol<BaseContext>, request: Request, resultSchema: ZodType, options?: any) {
+function testRequest(proto: Protocol, request: Request, resultSchema: ZodType, options?: any) {
     return (
         proto as unknown as { _requestWithSchema: (request: Request, resultSchema: ZodType, options?: unknown) => Promise<unknown> }
     )._requestWithSchema(request, resultSchema, options);
 }
 
 describe('protocol tests', () => {
-    let protocol: Protocol<BaseContext>;
+    let protocol: Protocol;
     let transport: MockTransport;
     let sendSpy: MockInstance;
 
@@ -1069,7 +1069,7 @@ describe('mergeCapabilities', () => {
 });
 
 describe('Task-based execution', () => {
-    let protocol: Protocol<BaseContext>;
+    let protocol: Protocol;
     let transport: MockTransport;
     let sendSpy: MockInstance;
 
@@ -2263,7 +2263,7 @@ describe('Task-based execution', () => {
 });
 
 describe('Request Cancellation vs Task Cancellation', () => {
-    let protocol: Protocol<BaseContext>;
+    let protocol: Protocol;
     let transport: MockTransport;
     let taskStore: TaskStore;
 
@@ -2542,7 +2542,7 @@ describe('Request Cancellation vs Task Cancellation', () => {
 });
 
 describe('Progress notification support for tasks', () => {
-    let protocol: Protocol<BaseContext>;
+    let protocol: Protocol;
     let transport: MockTransport;
     let sendSpy: MockInstance;
 
@@ -3682,7 +3682,7 @@ describe('Message interception for task-related requests', () => {
 });
 
 describe('Message Interception', () => {
-    let protocol: Protocol<BaseContext>;
+    let protocol: Protocol;
     let transport: MockTransport;
     let mockTaskStore: TaskStore & { [K in keyof TaskStore]: MockInstance };
 
@@ -4198,7 +4198,7 @@ describe('Message Interception', () => {
 });
 
 describe('Queue lifecycle management', () => {
-    let protocol: Protocol<BaseContext>;
+    let protocol: Protocol;
     let transport: MockTransport;
     let mockTaskStore: TaskStore & { [K in keyof TaskStore]: MockInstance };
 
@@ -4897,7 +4897,7 @@ describe('requestStream() method', () => {
 });
 
 describe('Error handling for missing resolvers', () => {
-    let protocol: Protocol<BaseContext>;
+    let protocol: Protocol;
     let transport: MockTransport;
     let taskStore: TaskStore & { [K in keyof TaskStore]: MockInstance };
     let taskMessageQueue: TaskMessageQueue;

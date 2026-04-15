@@ -1,4 +1,5 @@
 import type {
+    AnySchema,
     BaseContext,
     ClientCapabilities,
     CreateMessageRequest,
@@ -21,11 +22,15 @@ import type {
     NotificationMethod,
     NotificationOptions,
     ProtocolOptions,
+    ProtocolSpec,
+    Request,
     RequestMethod,
     RequestOptions,
     RequestTypeMap,
     ResourceUpdatedNotification,
+    Result,
     ResultTypeMap,
+    SchemaOutput,
     ServerCapabilities,
     ServerContext,
     ServerResult,
@@ -96,7 +101,7 @@ export type ServerOptions = ProtocolOptions & {
  *
  * @deprecated Use {@linkcode server/mcp.McpServer | McpServer} instead for the high-level API. Only use `Server` for advanced use cases.
  */
-export class Server extends Protocol<ServerContext> {
+export class Server extends Protocol<ProtocolSpec, ServerContext> {
     private _clientCapabilities?: ClientCapabilities;
     private _clientVersion?: Implementation;
     private _capabilities: ServerCapabilities;
@@ -145,7 +150,7 @@ export class Server extends Protocol<ServerContext> {
             const transportSessionId: string | undefined =
                 ctx.sessionId || (ctx.http?.req?.headers.get('mcp-session-id') as string) || undefined;
             const { level } = request.params;
-            const parseResult = parseSchema(LoggingLevelSchema, level);
+            const parseResult = await parseSchema(LoggingLevelSchema, level);
             if (parseResult.success) {
                 this._loggingLevels.set(transportSessionId, parseResult.data);
             }
@@ -225,10 +230,28 @@ export class Server extends Protocol<ServerContext> {
     public override setRequestHandler<M extends RequestMethod>(
         method: M,
         handler: (request: RequestTypeMap[M], ctx: ServerContext) => ResultTypeMap[M] | Promise<ResultTypeMap[M]>
+    ): void;
+    public override setRequestHandler<P extends AnySchema>(
+        method: string,
+        paramsSchema: P,
+        handler: (params: SchemaOutput<P>, ctx: ServerContext) => Result | Promise<Result>
+    ): void;
+    public override setRequestHandler(
+        method: string,
+        schemaOrHandler: unknown,
+        maybeHandler?: (params: unknown, ctx: ServerContext) => unknown
     ): void {
+        if (maybeHandler !== undefined) {
+            return super.setRequestHandler(
+                method,
+                schemaOrHandler as AnySchema,
+                maybeHandler as (params: unknown, ctx: ServerContext) => Result | Promise<Result>
+            );
+        }
+        const handler = schemaOrHandler as (request: Request, ctx: ServerContext) => ServerResult | Promise<ServerResult>;
         if (method === 'tools/call') {
-            const wrappedHandler = async (request: RequestTypeMap[M], ctx: ServerContext): Promise<ServerResult> => {
-                const validatedRequest = parseSchema(CallToolRequestSchema, request);
+            const wrappedHandler = async (request: Request, ctx: ServerContext): Promise<ServerResult> => {
+                const validatedRequest = await parseSchema(CallToolRequestSchema, request);
                 if (!validatedRequest.success) {
                     const errorMessage =
                         validatedRequest.error instanceof Error ? validatedRequest.error.message : String(validatedRequest.error);
@@ -241,7 +264,7 @@ export class Server extends Protocol<ServerContext> {
 
                 // When task creation is requested, validate and return CreateTaskResult
                 if (params.task) {
-                    const taskValidationResult = parseSchema(CreateTaskResultSchema, result);
+                    const taskValidationResult = await parseSchema(CreateTaskResultSchema, result);
                     if (!taskValidationResult.success) {
                         const errorMessage =
                             taskValidationResult.error instanceof Error
@@ -253,7 +276,7 @@ export class Server extends Protocol<ServerContext> {
                 }
 
                 // For non-task requests, validate against CallToolResultSchema
-                const validationResult = parseSchema(CallToolResultSchema, result);
+                const validationResult = await parseSchema(CallToolResultSchema, result);
                 if (!validationResult.success) {
                     const errorMessage =
                         validationResult.error instanceof Error ? validationResult.error.message : String(validationResult.error);
@@ -264,14 +287,14 @@ export class Server extends Protocol<ServerContext> {
             };
 
             // Install the wrapped handler
-            return super.setRequestHandler(method, wrappedHandler);
+            return super.setRequestHandler(method as RequestMethod, wrappedHandler);
         }
 
         // Other handlers use default behavior
-        return super.setRequestHandler(method, handler);
+        return super.setRequestHandler(method as RequestMethod, handler);
     }
 
-    protected assertCapabilityForMethod(method: RequestMethod): void {
+    protected override assertCapabilityForMethod(method: RequestMethod): void {
         switch (method) {
             case 'sampling/createMessage': {
                 if (!this._clientCapabilities?.sampling) {
@@ -304,7 +327,7 @@ export class Server extends Protocol<ServerContext> {
         }
     }
 
-    protected assertNotificationCapability(method: NotificationMethod): void {
+    protected override assertNotificationCapability(method: NotificationMethod): void {
         switch (method) {
             case 'notifications/message': {
                 if (!this._capabilities.logging) {
@@ -366,7 +389,7 @@ export class Server extends Protocol<ServerContext> {
         }
     }
 
-    protected assertRequestHandlerCapability(method: string): void {
+    protected override assertRequestHandlerCapability(method: string): void {
         switch (method) {
             case 'completion/complete': {
                 if (!this._capabilities.completions) {
@@ -415,11 +438,11 @@ export class Server extends Protocol<ServerContext> {
         }
     }
 
-    protected assertTaskCapability(method: string): void {
+    protected override assertTaskCapability(method: string): void {
         assertClientRequestTaskCapability(this._clientCapabilities?.tasks?.requests, method, 'Client');
     }
 
-    protected assertTaskHandlerCapability(method: string): void {
+    protected override assertTaskHandlerCapability(method: string): void {
         assertToolsCallTaskCapability(this._capabilities?.tasks?.requests, method, 'Server');
     }
 

@@ -38,7 +38,11 @@ export { checkResourceAllowed, resourceUrlFromServerUrl } from '../../shared/aut
 // Metadata utilities
 export { getDisplayName } from '../../shared/metadataUtils.js';
 
-// Protocol types (NOT the Protocol class itself or mergeCapabilities)
+// Role-agnostic Protocol class (concrete; Client/Server extend it). NOT mergeCapabilities.
+export type { McpSpec, ProtocolSpec, SpecNotifications, SpecRequests } from '../../shared/protocol.js';
+export { Protocol } from '../../shared/protocol.js';
+export { InMemoryTransport } from '../../util/inMemory.js';
+// Protocol types
 export type {
     BaseContext,
     ClientContext,
