@@ -95,8 +95,8 @@ describe('setNotificationHandler — three-arg paramsSchema form', () => {
         b.setNotificationHandler('acme/tick', z.object({ n: z.number() }), p => {
             received.push(p);
         });
-        await a.notification('acme/tick', { n: 1 });
-        await a.notification('acme/tick', { n: 2 });
+        await a.notifyCustom('acme/tick', { n: 1 });
+        await a.notifyCustom('acme/tick', { n: 2 });
         await new Promise(r => setTimeout(r, 0));
         expect(received).toEqual([{ n: 1 }, { n: 2 }]);
     });
@@ -180,7 +180,7 @@ describe('ProtocolSpec typing', () => {
         host.setNotificationHandler('ui/size-changed', z.object({ width: z.number(), height: z.number() }), p => {
             size = p;
         });
-        await app.notification('ui/size-changed', { width: 800, height: 600 });
+        await app.notifyCustom('ui/size-changed', { width: 800, height: 600 });
         await new Promise(r => setTimeout(r, 0));
         expect(size).toEqual({ width: 800, height: 600 });
     });
@@ -238,5 +238,28 @@ describe('non-Zod StandardSchemaV1', () => {
             void _b;
             return { ok: true };
         });
+    });
+});
+
+describe('notification() mock-assignability', () => {
+    it('single-signature notification() is assignable from a simple mock (compile-time check)', () => {
+        const p = new Protocol();
+        // The point of this test is that the next line typechecks. If notification() were
+        // overloaded, TS would require the mock to match the intersection of all overloads
+        // and this assignment would fail (the fastmcp regression).
+        p.notification = async (_n: { method: string }) => {};
+        expect(typeof p.notification).toBe('function');
+    });
+
+    it('notifyCustom validates params when paramsSchema is provided', async () => {
+        const { a, b } = await makePair();
+        const received: unknown[] = [];
+        b.setNotificationHandler('acme/v', z.object({ n: z.number() }), p => {
+            received.push(p);
+        });
+        await a.notifyCustom('acme/v', { n: 1 }, { paramsSchema: z.object({ n: z.number() }) });
+        await expect(a.notifyCustom('acme/v', { n: 'bad' }, { paramsSchema: z.object({ n: z.number() }) })).rejects.toThrow();
+        await new Promise(r => setTimeout(r, 0));
+        expect(received).toEqual([{ n: 1 }]);
     });
 });

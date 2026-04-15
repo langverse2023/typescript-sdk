@@ -17,8 +17,8 @@ const ProgressParams = z.object({ stage: z.string(), pct: z.number() });
 async function main() {
     const peer = new Protocol();
     peer.setRequestHandler('acme/search', SearchParams, async p => {
-        await peer.notification('acme/searchProgress', { stage: 'started', pct: 0 });
-        await peer.notification('acme/searchProgress', { stage: 'done', pct: 100 });
+        await peer.notifyCustom('acme/searchProgress', { stage: 'started', pct: 0 }, { paramsSchema: ProgressParams });
+        await peer.notifyCustom('acme/searchProgress', { stage: 'done', pct: 100 }, { paramsSchema: ProgressParams });
         return { hits: [p.query, p.query + '-2'] };
     });
     // The bare Protocol must respond to MCP initialize so Client.connect() completes.

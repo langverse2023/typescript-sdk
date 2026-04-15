@@ -37,8 +37,8 @@ async function main() {
     const r = await peer.request('acme/search', { query: 'widgets' }, SearchResult);
     console.log('[peer] hits=' + JSON.stringify(r.hits));
 
-    await peer.notification('acme/tick', { n: 1 });
-    await peer.notification('acme/tick', { n: 2 });
+    await peer.notifyCustom('acme/tick', { n: 1 });
+    await peer.notifyCustom('acme/tick', { n: 2 });
 
     await peer.close();
     await server.close();

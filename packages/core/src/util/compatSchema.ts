@@ -23,12 +23,7 @@ export interface ZodLikeRequestSchema {
 
 /** True if `arg` looks like a Zod object schema (has `.shape` and `.parse`). */
 export function isZodLikeSchema(arg: unknown): arg is ZodLikeRequestSchema {
-    return (
-        typeof arg === 'object' &&
-        arg !== null &&
-        'shape' in arg &&
-        typeof (arg as { parse?: unknown }).parse === 'function'
-    );
+    return typeof arg === 'object' && arg !== null && 'shape' in arg && typeof (arg as { parse?: unknown }).parse === 'function';
 }
 
 /**
@@ -41,9 +36,7 @@ export function extractMethodLiteral(schema: ZodLikeRequestSchema): string {
         | undefined;
     const value = methodField?.value ?? methodField?.def?.values?.[0];
     if (typeof value !== 'string') {
-        throw new TypeError(
-            'v1-compat: schema passed to setRequestHandler/setNotificationHandler is missing a string `method` literal'
-        );
+        throw new TypeError('v1-compat: schema passed to setRequestHandler/setNotificationHandler is missing a string `method` literal');
     }
     return value;
 }

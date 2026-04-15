@@ -885,16 +885,6 @@ export class Protocol<S extends ProtocolSpec = ProtocolSpec, ContextT extends Ba
     }
 
     /**
-     * Non-overloaded alias for {@linkcode notification} that always takes a
-     * `Notification` object. Exists so that test code can replace
-     * `client.notification` with a single-signature mock without TypeScript
-     * complaining about overload-intersection assignability.
-     */
-    sendNotification(notification: Notification, options?: NotificationOptions): Promise<void> {
-        return this.notification(notification, options);
-    }
-
-    /**
      * Sends a request and waits for a response, using the provided schema for validation.
      *
      * This is the internal implementation used by SDK methods that need to specify
@@ -1053,29 +1043,34 @@ export class Protocol<S extends ProtocolSpec = ProtocolSpec, ContextT extends Ba
     /**
      * Emits a notification, which is a one-way message that does not expect a response.
      *
-     * Two call forms: `notification({ method, params }, options?)` (spec methods, capability check
-     * applies) and `notification(method, params?, options?)` (any method string; when `method` is
-     * listed in this instance's {@linkcode ProtocolSpec}, params is typed accordingly).
+     * Single signature so that `protocol.notification = mockFn` remains type-assignable in tests
+     * (overloads would force the mock to match the intersection of all signatures). For sending
+     * vendor-prefixed/custom-method notifications with a method string, use {@linkcode notifyCustom}.
      */
-    notification<K extends SpecNotifications<S>>(
-        method: K,
-        params: _Notifications<S>[K]['params'],
-        options?: NotificationOptions
-    ): Promise<void>;
-    notification(notification: Notification, options?: NotificationOptions): Promise<void>;
-    notification(method: string, params?: Record<string, unknown>, options?: NotificationOptions): Promise<void>;
-    notification(
-        notificationOrMethod: Notification | string,
-        optionsOrParams?: NotificationOptions | Record<string, unknown>,
-        maybeOptions?: NotificationOptions
+    notification(notification: Notification, options?: NotificationOptions): Promise<void> {
+        return this._sendNotification(notification, options);
+    }
+
+    /**
+     * Emits a notification for a custom (non-spec) method by method string. Capability checks are
+     * skipped. If `paramsSchema` is provided, `params` are validated before sending.
+     *
+     * This is the typed string-form sender; {@linkcode notification} keeps a single object-form
+     * signature so tests can replace it with a mock without TS overload-intersection errors.
+     */
+    async notifyCustom<P extends AnySchema = AnySchema>(
+        method: string,
+        params?: Record<string, unknown>,
+        options?: NotificationOptions & { paramsSchema?: P }
     ): Promise<void> {
-        if (typeof notificationOrMethod === 'string') {
-            return this._sendNotification(
-                { method: notificationOrMethod, params: optionsOrParams as Record<string, unknown> | undefined },
-                maybeOptions
-            );
+        if (options?.paramsSchema) {
+            const parsed = await parseSchema(options.paramsSchema, params ?? {});
+            if (!parsed.success) {
+                throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Invalid params for ${method}: ${parsed.error.message}`);
+            }
+            return this._sendNotification({ method, params: parsed.data as Record<string, unknown> | undefined }, options);
         }
-        return this._sendNotification(notificationOrMethod, optionsOrParams as NotificationOptions | undefined);
+        return this._sendNotification({ method, params }, options);
     }
 
     private async _sendNotification(notification: Notification, options?: NotificationOptions): Promise<void> {
@@ -1181,9 +1176,7 @@ export class Protocol<S extends ProtocolSpec = ProtocolSpec, ContextT extends Ba
             const methodStr = extractMethodLiteral(requestSchema);
             const handler = schemaOrHandler as (request: unknown, ctx: ContextT) => Result | Promise<Result>;
             this.assertRequestHandlerCapability(methodStr);
-            this._requestHandlers.set(methodStr, (request, ctx) =>
-                Promise.resolve(handler(requestSchema.parse(request), ctx))
-            );
+            this._requestHandlers.set(methodStr, (request, ctx) => Promise.resolve(handler(requestSchema.parse(request), ctx)));
             return;
         }
         this.assertRequestHandlerCapability(method);

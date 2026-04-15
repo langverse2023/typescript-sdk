@@ -48,7 +48,7 @@ export * from './validators/fromJsonSchema.js';
  */
 
 // Core types only - implementations are exported via separate entry points
-export type { JsonSchemaType, JsonSchemaValidator, jsonSchemaValidator, JsonSchemaValidatorResult } from './validators/types.js';
-export { deprecate } from './util/deprecate.js';
 export type { ZodLikeRequestSchema } from './util/compatSchema.js';
 export { extractMethodLiteral, isZodLikeSchema } from './util/compatSchema.js';
+export { deprecate } from './util/deprecate.js';
+export type { JsonSchemaType, JsonSchemaValidator, jsonSchemaValidator, JsonSchemaValidatorResult } from './validators/types.js';

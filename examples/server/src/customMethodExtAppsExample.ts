@@ -71,11 +71,11 @@ class App extends Protocol<AppSpec> {
     }
 
     sendLog(level: string, data: unknown) {
-        return this.notification('notifications/message', { level, data });
+        return this.notification({ method: 'notifications/message', params: { level, data } });
     }
 
     notifySize(width: number, height: number) {
-        return this.notification('ui/size-changed', { width, height });
+        return this.notifyCustom('ui/size-changed', { width, height });
     }
 }
 
@@ -103,7 +103,7 @@ class Host extends Protocol<AppSpec> {
     }
 
     notifyToolResult(toolName: string, text: string) {
-        return this.notification('ui/tool-result', { toolName, text });
+        return this.notifyCustom('ui/tool-result', { toolName, text });
     }
 }
 
