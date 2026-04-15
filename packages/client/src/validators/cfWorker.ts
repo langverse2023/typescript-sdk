@@ -6,5 +6,5 @@
  * import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/client/validators/cf-worker';
  * ```
  */
-export { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/core';
+export { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/core/validators/cfWorker';
 export type { CfWorkerSchemaDraft } from '@modelcontextprotocol/core';

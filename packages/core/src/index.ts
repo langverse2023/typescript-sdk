@@ -19,7 +19,11 @@ export * from './util/standardSchema.js';
 // experimental exports
 export * from './experimental/index.js';
 export * from './validators/ajvProvider.js';
-export * from './validators/cfWorkerProvider.js';
+// cfWorkerProvider is intentionally NOT re-exported here: it statically imports
+// `@cfworker/json-schema` (an optional peer), and bundling it into the main barrel
+// would force that import on all Node consumers. Import via `@modelcontextprotocol/core/validators/cfWorker`
+// (used by the workerd/browser `_shims` and the public `/validators/cf-worker` subpaths).
+export type { CfWorkerSchemaDraft } from './validators/cfWorkerProvider.js';
 export * from './validators/fromJsonSchema.js';
 /**
  * JSON Schema validation
