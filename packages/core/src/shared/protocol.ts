@@ -44,6 +44,7 @@ import {
     ProtocolErrorCode,
     SUPPORTED_PROTOCOL_VERSIONS
 } from '../types/index.js';
+import { deprecate } from '../util/deprecate.js';
 import type { AnySchema, SchemaOutput } from '../util/schema.js';
 import { parseSchema } from '../util/schema.js';
 import type { TaskContext, TaskManagerHost, TaskManagerOptions, TaskRequestOptions } from './taskManager.js';
@@ -227,6 +228,25 @@ export type BaseContext = {
      * Task context, available when task storage is configured.
      */
     task?: TaskContext;
+
+    /** @deprecated Use `ctx.mcpReq.signal`. Removed in v3. */
+    signal: AbortSignal;
+    /** @deprecated Use `ctx.mcpReq.id`. Removed in v3. */
+    requestId: RequestId;
+    /** @deprecated Use `ctx.mcpReq._meta`. Removed in v3. */
+    _meta?: RequestMeta;
+    /** @deprecated Use `ctx.http?.authInfo`. Removed in v3. */
+    authInfo?: AuthInfo;
+    /** @deprecated Use `ctx.mcpReq.notify`. Removed in v3. */
+    sendNotification: (notification: Notification) => Promise<void>;
+    /** @deprecated Use `ctx.mcpReq.send`. Removed in v3. */
+    sendRequest: <T extends AnySchema>(request: Request, resultSchema: T, options?: RequestOptions) => Promise<SchemaOutput<T>>;
+    /** @deprecated Use `ctx.task?.store`. Removed in v3. */
+    taskStore?: TaskContext['store'];
+    /** @deprecated Use `ctx.task?.id`. Removed in v3. */
+    taskId?: TaskContext['id'];
+    /** @deprecated Use `ctx.task?.requestedTtl`. Removed in v3. */
+    taskRequestedTtl?: TaskContext['requestedTtl'];
 };
 
 /**
@@ -278,6 +298,54 @@ export type ServerContext = BaseContext & {
  * Context provided to client-side request handlers.
  */
 export type ClientContext = BaseContext;
+
+/**
+ * Flat-field shape of the v1 handler context. v2 nests these under
+ * {@linkcode BaseContext.mcpReq | ctx.mcpReq} / {@linkcode BaseContext.http | ctx.http}.
+ * Kept as deprecated forwarding properties on the context object so v1 handlers
+ * compile and run unchanged.
+ *
+ * @deprecated Use the nested fields on `ctx.mcpReq` / `ctx.http` instead. Will be removed in v3.
+ */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- phantom params kept for v1 source compatibility
+export type RequestHandlerExtra<_Req = unknown, _Notif = unknown> = ServerContext;
+
+// --- v1-compat: flat ctx.* getters (internal) ---
+
+function legacyFieldGetter(key: string, target: string, value: () => unknown): PropertyDescriptor {
+    return {
+        enumerable: false,
+        configurable: true,
+        get() {
+            deprecate(`ctx.${key}`, `ctx.${key} is deprecated. Use ${target} instead. Removed in v3.`);
+            return value();
+        }
+    };
+}
+
+/**
+ * Attaches v1's flat `extra.*` fields to the context object as deprecated
+ * forwarding getters. v2 nests these under `ctx.mcpReq` / `ctx.http`.
+ *
+ * @internal
+ */
+function attachLegacyContextFields(
+    ctx: BaseContext,
+    sendRequest: <T extends AnySchema>(r: Request, s: T, o?: RequestOptions) => Promise<SchemaOutput<T>>,
+    sendNotification: (n: Notification) => Promise<void>
+): void {
+    Object.defineProperties(ctx, {
+        signal: legacyFieldGetter('signal', 'ctx.mcpReq.signal', () => ctx.mcpReq.signal),
+        requestId: legacyFieldGetter('requestId', 'ctx.mcpReq.id', () => ctx.mcpReq.id),
+        _meta: legacyFieldGetter('_meta', 'ctx.mcpReq._meta', () => ctx.mcpReq._meta),
+        authInfo: legacyFieldGetter('authInfo', 'ctx.http?.authInfo', () => ctx.http?.authInfo),
+        sendNotification: legacyFieldGetter('sendNotification', 'ctx.mcpReq.notify', () => sendNotification),
+        sendRequest: legacyFieldGetter('sendRequest', 'ctx.mcpReq.send', () => sendRequest),
+        taskStore: legacyFieldGetter('taskStore', 'ctx.task?.store', () => ctx.task?.store),
+        taskId: legacyFieldGetter('taskId', 'ctx.task?.id', () => ctx.task?.id),
+        taskRequestedTtl: legacyFieldGetter('taskRequestedTtl', 'ctx.task?.requestedTtl', () => ctx.task?.requestedTtl)
+    });
+}
 
 /**
  * Information about a request's timeout state
@@ -604,8 +672,11 @@ export abstract class Protocol<ContextT extends BaseContext> {
             },
             http: extra?.authInfo ? { authInfo: extra.authInfo } : undefined,
             task: taskContext
-        };
+            // Deprecated flat fields (signal, requestId, sendNotification, sendRequest, task*) are
+            // attached as getters by attachLegacyContextFields() below.
+        } as BaseContext;
         const ctx = this.buildContext(baseCtx, extra);
+        attachLegacyContextFields(ctx, sendRequest, sendNotification);
 
         // Starting with Promise.resolve() puts any synchronous errors into the monad as well.
         Promise.resolve()

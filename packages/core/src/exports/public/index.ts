@@ -45,6 +45,8 @@ export type {
     NotificationOptions,
     ProgressCallback,
     ProtocolOptions,
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
+    RequestHandlerExtra,
     RequestOptions,
     ServerContext
 } from '../../shared/protocol.js';
